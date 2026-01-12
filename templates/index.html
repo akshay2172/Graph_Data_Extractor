@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Graph Data Extractor</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1><i class="fas fa-chart-line"></i> Graph Data Extractor</h1>
+            <p class="subtitle">Upload a graph image → Get numerical data</p>
+        </header>
+
+        <div class="upload-area">
+            <form id="uploadForm" enctype="multipart/form-data">
+
+
+                <div class="form-group">
+                    <label for="file">
+                        <i class="fas fa-file-image"></i> Graph Image *
+                    </label>
+                    <input type="file" id="file" name="file" accept=".png,.jpg,.jpeg,.pdf" required>
+                    <small>Supported: PNG, JPG, JPEG, PDF (Max 16MB)</small>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="graphType">Graph Type</label>
+                        <select id="graphType" name="graph_type">
+                            <option value="auto">Auto-detect</option>
+                            <option value="line">Line Graph</option>
+                            <option value="scatter">Scatter Plot</option>
+                            <option value="bar">Bar Chart</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="xLabel">X-axis Label (Optional)</label>
+                        <input type="text" id="xLabel" name="x_label" placeholder="e.g., Time, Distance">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="yLabel">Y-axis Label (Optional)</label>
+                        <input type="text" id="yLabel" name="y_label" placeholder="e.g., Temperature, Speed">
+                    </div>
+                </div>
+
+                <button type="submit" class="btn">
+                    <i class="fas fa-magic"></i> Extract Data
+                </button>
+            </form>
+        </div>
+
+        <div id="loading" class="loading" style="display: none;">
+            <div class="spinner"></div>
+            <p>Extracting data from graph...</p>
+        </div>
+
+        <div id="results" class="results" style="display: none;">
+
+            <div class="interactive-graph">
+                <h3>Interactive Graph</h3>
+                <div class="canvas-wrapper">
+                    <img id="graphImage" />
+                    <canvas id="graphCanvas"></canvas>
+                </div>
+                <small>Click on the graph to add points. Right-click to remove.</small>
+            </div>
+
+            <p id="coordDisplay"><strong>Clicked point:</strong> —</p>
+
+
+            <h2><i class="fas fa-check-circle"></i> Extraction Complete</h2>
+
+            <div class="summary">
+                <h3>Summary</h3>
+                <div id="summaryContent"></div>
+            </div>
+
+            <div class="data-table">
+                <h3>Extracted Data Points</h3>
+                <div class="table-container">
+                    <table id="dataTable">
+                        <thead>
+                            <tr>
+                                <th>Index</th>
+                                <th id="xHeader">X</th>
+                                <th id="yHeader">Y</th>
+                                <th>Uncertainty</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="downloads">
+                <h3>Download Data</h3>
+                <div class="download-buttons">
+                    <a id="downloadCsv" class="download-btn">
+                        <i class="fas fa-file-csv"></i> CSV
+                    </a>
+                    <a id="downloadExcel" class="download-btn">
+                        <i class="fas fa-file-excel"></i> Excel
+                    </a>
+                    <button onclick="copyTable()" class="download-btn">
+                        <i class="fas fa-copy"></i> Copy Table
+                    </button>
+                </div>
+            </div>
+
+            <button onclick="resetForm()" class="btn">
+                <i class="fas fa-redo"></i> New Extraction
+            </button>
+        </div>
+
+        <div id="error" class="error" style="display: none;">
+            <h3><i class="fas fa-exclamation-triangle"></i> Error</h3>
+            <p id="errorMessage"></p>
+            <button onclick="hideError()" class="btn">Try Again</button>
+        </div>
+
+        <footer>
+            <p>Powered by OpenAI GPT-4 Vision API</p>
+        </footer>
+    </div>
+
+    <script>
+
+        let xMin = 0, xMax = 1;
+        let yMin = 0, yMax = 1;
+
+
+        const form = document.getElementById('uploadForm');
+        const loading = document.getElementById('loading');
+        const results = document.getElementById('results');
+        const error = document.getElementById('error');
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+
+            const fileInput = document.getElementById('file');
+
+
+
+            if (!fileInput.files.length) {
+                showError('Please select a graph file');
+                return;
+            }
+
+            // Show loading
+            loading.style.display = 'block';
+            results.style.display = 'none';
+            error.style.display = 'none';
+
+            const formData = new FormData(form);
+
+            try {
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    displayResults(data);
+                } else {
+                    showError(data.error || 'Extraction failed');
+                }
+            } catch (err) {
+                showError('Network error: ' + err.message);
+            } finally {
+                loading.style.display = 'none';
+            }
+        });
+
+        function displayResults(data) {
+
+            if (data.summary?.x_range) {
+                [xMin, xMax] = data.summary.x_range;
+            }
+            if (data.summary?.y_range) {
+                [yMin, yMax] = data.summary.y_range;
+            }
+
+            // Update headers
+            const xLabel = data.x_axis?.label || 'X';
+            const yLabel = data.y_axis?.label || 'Y';
+            document.getElementById('xHeader').textContent = xLabel;
+            document.getElementById('yHeader').textContent = yLabel;
+
+            // Update summary
+            const summary = document.getElementById('summaryContent');
+            summary.innerHTML = `
+                <p><strong>Graph Type:</strong> ${data.graph_type || 'Unknown'}</p>
+                <p><strong>X-axis:</strong> ${data.x_axis?.label || 'Unknown'} ${data.x_axis?.unit ? '(' + data.x_axis.unit + ')' : ''}</p>
+                <p><strong>Y-axis:</strong> ${data.y_axis?.label || 'Unknown'} ${data.y_axis?.unit ? '(' + data.y_axis.unit + ')' : ''}</p>
+                <p><strong>Data Points:</strong> ${data.summary?.total_points || 0}</p>
+                <p><strong>Confidence:</strong> ${(data.summary?.confidence * 100 || 0).toFixed(1)}%</p>
+            `;
+
+            // Update table
+            const tableBody = document.getElementById('tableBody');
+            tableBody.innerHTML = '';
+
+            points = data.data_points || [];
+            points.forEach((point, index) => {
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${index + 1}</td>
+                    <td>${point.x?.toFixed(4) || 'N/A'}</td>
+                    <td>${point.y?.toFixed(4) || 'N/A'}</td>
+                    <td>${point.uncertainty?.toFixed(4) || '0.0000'}</td>
+                `;
+                tableBody.appendChild(row);
+            });
+
+            // Update download links
+            if (data.downloads) {
+                document.getElementById('downloadCsv').href = `/download/${data.downloads.csv}`;
+                document.getElementById('downloadExcel').href = `/download/${data.downloads.excel}`;
+            }
+
+            if (data.image_filename) {
+                setupCanvas(`/download/${data.image_filename}`);
+                points = data.data_points || [];
+                drawPoints();
+            }
+
+
+            // Show results
+            results.style.display = 'block';
+        }
+
+        function showError(message) {
+            document.getElementById('errorMessage').textContent = message;
+            error.style.display = 'block';
+            loading.style.display = 'none';
+        }
+
+        function hideError() {
+            error.style.display = 'none';
+        }
+
+        function resetForm() {
+            form.reset();
+            results.style.display = 'none';
+            error.style.display = 'none';
+        }
+
+        function copyTable() {
+            const table = document.getElementById('dataTable');
+            let csv = [];
+
+            // Add headers
+            const headers = [];
+            for (let th of table.querySelectorAll('thead th')) {
+                headers.push(th.textContent);
+            }
+            csv.push(headers.join(','));
+
+            // Add rows
+            for (let row of table.querySelectorAll('tbody tr')) {
+                const cols = [];
+                for (let td of row.querySelectorAll('td')) {
+                    cols.push(td.textContent);
+                }
+                csv.push(cols.join(','));
+            }
+
+            const csvString = csv.join('\n');
+            navigator.clipboard.writeText(csvString).then(() => {
+                alert('Table copied to clipboard as CSV!');
+            });
+        }
+
+        const canvas = document.getElementById("graphCanvas");
+        const img = document.getElementById("graphImage");
+        const ctx = canvas.getContext("2d");
+
+        let points = [];
+
+        function setupCanvas(imageUrl) {
+            img.onload = () => {
+                canvas.width = img.clientWidth;
+                canvas.height = img.clientHeight;
+                drawPoints();
+            };
+            img.src = imageUrl;
+        }
+
+        canvas.addEventListener("click", (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const x = (e.clientX - rect.left) / canvas.width;
+            const y = 1 - (e.clientY - rect.top) / canvas.height;
+
+            points.push({ x, y, uncertainty: 0 });
+            drawPoints();
+        });
+
+        canvas.addEventListener("click", (e) => {
+            const rect = canvas.getBoundingClientRect();
+
+            const cx = e.clientX - rect.left;
+            const cy = e.clientY - rect.top;
+
+            // Normalize
+            const nx = cx / canvas.width;
+            const ny = 1 - (cy / canvas.height);
+
+            // Convert to graph coordinates
+            const xVal = xMin + nx * (xMax - xMin);
+            const yVal = yMin + ny * (yMax - yMin);
+
+            const point = {
+                x: xVal,
+                y: yVal,
+                uncertainty: 0
+            };
+
+            points.push(point);
+            drawPoints();
+
+            // Show coordinates
+            document.getElementById("coordDisplay").innerHTML =
+                `<strong>Clicked point:</strong> x = ${xVal.toFixed(4)}, y = ${yVal.toFixed(4)}`;
+        });
+
+        function drawPoints() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            ctx.fillStyle = "#ff4757";
+            ctx.font = "12px Arial";
+
+            points.forEach(p => {
+                const px = (p.x - xMin) / (xMax - xMin) * canvas.width;
+                const py = (1 - (p.y - yMin) / (yMax - yMin)) * canvas.height;
+
+                // Draw point
+                ctx.beginPath();
+                ctx.arc(px, py, 4, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Draw text
+                ctx.fillText(
+                    `(${p.x.toFixed(2)}, ${p.y.toFixed(2)})`,
+                    px + 6,
+                    py - 6
+                );
+            });
+        }
+
+
+
+    </script>
+</body>
+
+</html>
